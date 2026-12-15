@@ -555,6 +555,8 @@ $("#ver").textContent = `開車版・${VERSION}` + (location.pathname.includes("
 
 
 /* ===== 工廠加的 ===== */
+// 裝在 App 外殼裡時，window.open 改叫外殼用手機的 App 開（Google 地圖、瀏覽器）；一般瀏覽器照舊
+if (window.TripBridge) window.open = url => { window.TripBridge.open(String(url)); return null; };
 // 鍵盤收起、畫面大小改變時，把被瀏覽器捲走的外框拉回原位（公車手機版 1.22 同一個問題）
 function fixShift() {
   if (window.scrollY) window.scrollTo(0, 0);

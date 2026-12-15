@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-Hant-TW" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0e1513">
+<meta name="referrer" content="no-referrer">
+<title>出遊規劃</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="ui.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<!-- 🧳 出遊規劃 第 1 步（開車版）：程式放 GitHub Pages（公開），Gemini 金鑰、家的地址、存的行程只存在手機 localStorage。
+     樣式用公車 App 的 ui.css（工廠複製），這個 App 自己的樣式在 app.css。地圖一律用 Google 地圖網址連結，不用任何地圖 API。 -->
+<div class="app" id="app">
+  <div class="screen base">
+
+
+    <!-- 首頁 -->
+    <section class="view" data-view="home" hidden>
+      <header class="top"><div class="grow"><div class="sub" id="ver">開車版</div><h1>🧳 出遊規劃</h1></div>
+        <button class="iconbtn press" data-act="go-settings" aria-label="設定">⚙️</button></header>
+      <div class="scroll"><div class="wrap" id="home-body"></div></div>
+    </section>
+
+
+    <!-- 設定 -->
+    <section class="view" data-view="settings" hidden>
+      <header class="top"><button class="back press" data-act="back">‹ 返回</button><h1 class="center">⚙️ 設定</h1><span class="topgap"></span></header>
+      <div class="scroll"><div class="wrap" id="set-body"></div></div>
+    </section>
+
+
+    <!-- 新的規劃（一步一張卡片） -->
+    <section class="view" data-view="plan" hidden>
+      <header class="top"><button class="back press" data-act="back">‹ 返回</button><h1 class="center">新的規劃</h1><span class="topgap"></span></header>
+      <div class="scroll"><div class="wrap" id="plan-body"></div></div>
+    </section>
+
+
+    <!-- 規劃中／結果 -->
+    <section class="view" data-view="result" hidden>
+      <header class="top"><button class="back press" data-act="back">‹ 返回</button><h1 class="center" id="res-title">行程</h1><span class="topgap"></span></header>
+      <div class="scroll" id="res-scroll"><div class="wrap wide" id="res-body"></div></div>
+    </section>
+
+
+  </div>
+  <div class="toast" id="toast"></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
