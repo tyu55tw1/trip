@@ -4,7 +4,7 @@
 // AI 用使用者自己的 Gemini 免費金鑰，做法照公車 App 的 ai.js（AI_MODELS 輪流試、429 讀要等幾秒）。
 // 地圖不用任何 API，一律開 Google 地圖網址；連結一律 window.open(網址, "_blank")。
 "use strict";
-const VERSION = "0.1";   // 改版一定要加，sw.js 的 CACHE 一起改（同版本號手機不會更新）
+const VERSION = "0.2";   // 改版一定要加，sw.js 的 CACHE 一起改（同版本號手機不會更新）
 
 
 /* ===== 設定值 ===== */
@@ -16,13 +16,14 @@ const K = {                         // localStorage 的 key（只存在手機）
 };
 const MAX_TRIPS = 20;
 const AI_PER_DAY = 30;
-const AI_MODELS = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite"];   // 前面的忙線或下架就換下一個
+const AI_MODELS = ["gemini-flash-latest", "gemini-3.5-flash", "gemini-flash-lite-latest", "gemini-3.5-flash-lite"];   // 0.2：先用 flash（店家知道得比 lite 多），忙線或下架就換下一個
 const AI_API = m => `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`;
 
 
 const STYLES = ["熱門景點", "美食", "親子", "自然風景", "老街／歷史", "購物", "輕鬆不趕"];
 const BUDGETS = ["不限", "省錢", "普通", "寬鬆"];
 const TYPES = {"景點": "🏞️", "早餐": "🥐", "午餐": "🍱", "晚餐": "🍽️", "住宿": "🛏️"};
+const MEALS = ["早餐", "午餐", "晚餐"];
 const COST_ROWS = [["tickets", "🎟️ 門票"], ["food", "🍴 吃飯"], ["lodging", "🛏️ 住宿"], ["fuel", "⛽ 油錢"], ["tolls", "🛣️ 過路費"]];
 
 
@@ -247,7 +248,9 @@ function nextStep() {
 const SYSTEM = [
   "你是台灣的自駕（開車）出遊規劃助手。只回 JSON，不要任何其他文字。全部用繁體中文。",
   "一定要遵守：",
-  "1. 不知道的不要編。不確定存在的店家、景點不要寫；寫不出具體店名時，name 寫「地區＋類型」（例如「頭城老街 小吃」），why 寫「到現場找」。",
+  "1. 不知道的不要編。不確定存在的店家、景點不要寫。",
+  "1-1. 吃飯的站（早餐／午餐／晚餐）一定要寫具體店名：選在地知名、開很多年的老店或名店（你很確定真的存在、還在營業），店要在前後兩個景點附近、順路；不要寫「地區＋類型」這種沒有店名的寫法。",
+  "1-2. 每個吃飯的站另外在 alt 給 1 家附近的備選店名（同樣要確定存在）；景點、住宿的 alt 留空字串。",
   "2. 你知道的門票、營業時間可能已經舊了：門票只給價格範圍，不要寫具體營業時間；在 notes 提醒以官網為準。",
   "3. 評分不要假裝有星等：不要寫幾顆星、幾分、網友評價。",
   "4. 住宿只給區域和每晚價位範圍，不要寫旅館名稱，不要假裝有即時房價。",
@@ -261,7 +264,7 @@ const SYSTEM = [
   '  "title": "行程名稱（12 字以內）",',
   '  "from_home_min": 從出發地開到第 1 天第 1 站的分鐘,',
   '  "to_home_min": 最後一天最後一站開回出發地的分鐘,',
-  '  "days": [ { "day": 1, "stops": [ { "name": "名稱", "type": "景點|早餐|午餐|晚餐|住宿", "stay_min": 建議停留分鐘, "why": "一句為什麼去", "drive_min": 從上一站開過來的分鐘（每天第 1 站：第 1 天填從出發地，之後填從前一晚住宿） } ] } ],',
+  '  "days": [ { "day": 1, "stops": [ { "name": "名稱", "type": "景點|早餐|午餐|晚餐|住宿", "stay_min": 建議停留分鐘, "why": "一句為什麼去（吃飯寫招牌菜）", "alt": "吃飯的備選店名，其他留空", "drive_min": 從上一站開過來的分鐘（每天第 1 站：第 1 天填從出發地，之後填從前一晚住宿） } ] } ],',
   '  "lodging": { "area": "建議住的區域", "price_min": 每晚最低, "price_max": 每晚最高, "why": "一句為什麼住這區" } 或 null（只有 1 天時）,',
   '  "costs": { "tickets": {"min":0,"max":0,"note":"說明"}, "food": {...}, "lodging": {...}, "fuel": {...}, "tolls": {...}, "total": {"min":0,"max":0} },',
   '  "notes": ["提醒，最多 3 條"]',
@@ -341,7 +344,7 @@ function parsePlan(text) {   // 把 AI 回的 JSON 整理成畫面要的樣子�
   costs.total = {min: COST_ROWS.reduce((a, [k]) => a + costs[k].min, 0), max: COST_ROWS.reduce((a, [k]) => a + costs[k].max, 0)};
   const days = j.days.map(d => ({
     stops: (Array.isArray(d?.stops) ? d.stops : []).filter(s => s && s.name).map(s => ({
-      name: String(s.name).trim(), type: TYPES[s.type] ? s.type : "景點", stay: num(s.stay_min), why: String(s.why || ""), drive: num(s.drive_min, -1),
+      name: String(s.name).trim(), type: TYPES[s.type] ? s.type : "景點", stay: num(s.stay_min), why: String(s.why || ""), alt: String(s.alt || "").trim(), drive: num(s.drive_min, -1),
     })),
   })).filter(d => d.stops.length);
   if (!days.length) return null;
@@ -378,9 +381,10 @@ async function startPlan() {
 /* ===== 結果頁 ===== */
 const mapSearch = q => "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(q);
 function mapDir(origin, dest, points) {
-  let u = "https://www.google.com/maps/dir/?api=1&origin=" + encodeURIComponent(origin) + "&destination=" + encodeURIComponent(dest);
-  if (points.length) u += "&waypoints=" + points.map(encodeURIComponent).join("|");
-  return u + "&travelmode=driving";
+  // 0.2：手機的 Google 地圖 App 不吃 api=1 的 waypoints（中繼點不見）→ 改用地圖自己分享多站路線的格式 /maps/dir/起點/站1/站2/…/終點（最多 10 個點）
+  const all = [origin, ...points, dest].filter(Boolean);
+  const pick = all.length <= 10 ? all : [...all.slice(0, 9), all[all.length - 1]];
+  return "https://www.google.com/maps/dir/" + pick.map(x => encodeURIComponent(String(x).replace(/\//g, " "))).join("/") + "/";
 }
 const mins = n => n >= 60 ? `${Math.floor(n / 60)} 小時${n % 60 ? ` ${n % 60} 分` : ""}` : `${n} 分鐘`;
 const drive = n => n >= 0 ? `<div class="drive">🚗 約 ${mins(n)}</div>` : "";
@@ -443,7 +447,11 @@ function renderResult() {
       `<div class="nm"><span class="ic">${TYPES[s.type]}</span>${esc(s.name)}</div>` +
       `<div class="meta">${esc(s.type)}${s.type !== "住宿" && s.stay > 0 ? `・建議停留約 ${mins(s.stay)}` : ""}</div>` +
       `<div class="why">${esc(s.why)}</div>` +
-      `<div class="acts"><button class="btn ghost sm press" data-act="url" data-u="${esc(mapSearch(s.name))}">🗺️ 地圖</button></div></div>`;
+      (s.alt ? `<div class="meta">備選：${esc(s.alt)}</div>` : "") +
+      `<div class="acts"><button class="btn ghost sm press" data-act="url" data-u="${esc(mapSearch(s.name))}">🗺️ 地圖</button>` +
+      (s.alt ? `<button class="btn ghost sm press" data-act="url" data-u="${esc(mapSearch(s.alt))}">🗺️ 備選</button>` : "") +
+      (MEALS.includes(s.type) ? `<button class="btn ghost sm press" data-act="url" data-u="${esc(mapSearch((i > 0 ? stops[i - 1].name : s.name) + " 附近 美食"))}">🍴 附近找吃的</button>` : "") +
+      `</div></div>`;
   });
   if (d === n - 1) main += drive(P.toHome) + `<div class="endpt">🏠 回到家</div>`;
 

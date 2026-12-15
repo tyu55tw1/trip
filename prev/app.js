@@ -1,0 +1,568 @@
+// 🧳 出遊規劃 第 1 步（開車版）
+// 程式放 GitHub Pages（公開）：這裡不寫任何金鑰、帳號、個人資料。
+// Gemini 金鑰、家的地址、存起來的行程、今天用了幾次，全部只存在這支手機的 localStorage（key 都是 "tripapp.v1" 開頭，集中寫在 K）。
+// AI 用使用者自己的 Gemini 免費金鑰，做法照公車 App 的 ai.js（AI_MODELS 輪流試、429 讀要等幾秒）。
+// 地圖不用任何 API，一律開 Google 地圖網址；連結一律 window.open(網址, "_blank")。
+"use strict";
+const VERSION = "0.1";   // 改版一定要加，sw.js 的 CACHE 一起改（同版本號手機不會更新）
+
+
+/* ===== 設定值 ===== */
+const K = {                         // localStorage 的 key（只存在手機）
+  key: "tripapp.v1.gemKey",            // Gemini 金鑰
+  home: "tripapp.v1.home",             // 家的地址（或 GPS 座標）
+  trips: "tripapp.v1.trips",           // 存起來的行程（最多 MAX_TRIPS 份）
+  usage: "tripapp.v1.usage",           // 今天呼叫 Gemini 幾次 {day, n}
+};
+const MAX_TRIPS = 20;
+const AI_PER_DAY = 30;
+const AI_MODELS = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite"];   // 前面的忙線或下架就換下一個
+const AI_API = m => `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`;
+
+
+const STYLES = ["熱門景點", "美食", "親子", "自然風景", "老街／歷史", "購物", "輕鬆不趕"];
+const BUDGETS = ["不限", "省錢", "普通", "寬鬆"];
+const TYPES = {"景點": "🏞️", "早餐": "🥐", "午餐": "🍱", "晚餐": "🍽️", "住宿": "🛏️"};
+const COST_ROWS = [["tickets", "🎟️ 門票"], ["food", "🍴 吃飯"], ["lodging", "🛏️ 住宿"], ["fuel", "⛽ 油錢"], ["tolls", "🛣️ 過路費"]];
+
+
+/* ===== 小工具 ===== */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const addDays = (iso, n) => { const d = new Date(iso + "T00:00:00"); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const num = (v, d = 0) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= 0 ? n : d; };
+const money = n => n.toLocaleString("zh-TW");
+const openUrl = url => window.open(url, "_blank");
+
+
+function load(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }
+function save(k, v) { localStorage.setItem(k, JSON.stringify(v)); }
+const getKey = () => load(K.key, "");
+const getHome = () => load(K.home, "");
+const getTrips = () => { const t = load(K.trips, []); return Array.isArray(t) ? t : []; };
+
+
+let toastTimer = 0;
+function toast(t) {
+  const el = $("#toast"); el.textContent = t; el.classList.add("on");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("on"), 2200);
+}
+
+
+function usage() { const u = load(K.usage, {}); return u.day === today() ? u.n || 0 : 0; }
+function takeUsage() {   // 一天最多呼叫幾次（用使用者自己的免費額度）
+  const n = usage();
+  if (n >= AI_PER_DAY) return false;
+  save(K.usage, {day: today(), n: n + 1});
+  return true;
+}
+
+
+/* ===== 換頁（Android 返回鍵也能用） ===== */
+const S = {view: "home", form: null, step: 0, maxStep: 0, plan: null, savedId: null, day: 0, err: null, busy: false, waitTimer: 0};
+
+
+function show(view) {
+  S.view = view;
+  document.querySelectorAll(".view").forEach(v => { v.hidden = v.dataset.view !== view; });
+  ({home: renderHome, settings: renderSettings, plan: renderPlan, result: renderResult})[view]();
+  const sc = document.querySelector(`.view[data-view="${view}"] .scroll`);
+  if (sc) sc.scrollTop = 0;
+}
+function go(view) { history.pushState({view}, ""); show(view); }
+function back() { if (history.state && history.state.view && history.state.view !== "home") history.back(); else show("home"); }
+window.addEventListener("popstate", e => show((e.state && e.state.view) || "home"));
+
+
+/* ===== 首頁 ===== */
+function renderHome() {
+  const trips = getTrips();
+  let h = "";
+  if (!getKey()) h += `<div class="note">先到右上角 ⚙️ 設定輸入 Gemini 金鑰，才能開始規劃。</div>`;
+  h += `<button class="btn block newbtn press" data-act="new">＋ 新的規劃</button>`;
+  h += `<div class="label"><span>存過的行程</span><span>${trips.length} / ${MAX_TRIPS}</span></div>`;
+  if (!trips.length) {
+    h += `<div class="empty"><div class="big">🗺️</div><b>還沒有存過的行程</b><p>規劃完按「💾 存起來」，就會列在這裡。</p></div>`;
+  } else {
+    h += `<div class="list">` + trips.map(t => {
+      const f = t.form || {};
+      const when = f.dateMode === "date" && f.date ? f.date : "日期未定";
+      return `<div class="card tripitem"><button class="open press" data-act="open" data-id="${esc(t.id)}">` +
+        `<b>${esc(t.plan?.title || f.dest || "行程")}</b><span>${esc(f.dest)}・${esc(when)}・${num(f.days, 1)} 天・${num(f.people, 1)} 人</span></button>` +
+        `<button class="delbtn press" data-act="del" data-id="${esc(t.id)}" aria-label="刪除">🗑️</button></div>`;
+    }).join("") + `</div>`;
+  }
+  $("#home-body").innerHTML = h;
+}
+
+
+/* ===== 設定 ===== */
+function renderSettings() {
+  const key = getKey();
+  $("#set-body").innerHTML =
+    `<div class="card"><h3>🤖 Gemini 金鑰</h3>` +
+    `<p class="muted small">只存在這支手機，不會上傳。到 aistudio.google.com「Get API key」免費申請。今天規劃了 ${usage()} 次（一天最多 ${AI_PER_DAY} 次）。</p>` +
+    `<p>${key ? `目前的金鑰：<b class="num">•••• ${esc(key.slice(-4))}</b>` : `<span class="muted">還沒輸入金鑰</span>`}</p>` +
+    `<div class="field"><input type="password" id="gem-key" autocomplete="off" placeholder="${key ? "要換金鑰才貼新的" : "貼上金鑰"}"></div>` +
+    `<div class="acts"><button class="btn press" data-act="savekey">存起來</button><button class="btn ghost press" data-act="testkey">測試金鑰</button></div>` +
+    `<div class="msg" id="key-msg">測試金鑰不會用掉每天的規劃次數。</div></div>` +
+
+
+    `<div class="card"><h3>🏠 家的地址</h3><p class="muted small">新的規劃會從這裡出發（每次也可以改）。只存在這支手機。</p>` +
+    `<div class="field"><input type="text" id="home-addr" autocomplete="off" placeholder="例如：桃園市中壢區中正路 100 號" value="${esc(getHome())}"></div>` +
+    `<div class="acts"><button class="btn press" data-act="savehome">存起來</button><button class="btn ghost press" data-act="gps">📍 用目前位置</button></div>` +
+    `<div class="msg" id="home-msg"></div></div>`;
+}
+
+
+async function testKey() {
+  const typed = $("#gem-key").value.trim(), key = typed || getKey(), out = $("#key-msg");
+  if (!key) { out.textContent = "先把金鑰貼進上面的格子。"; return; }
+  out.textContent = "測試中…";
+  try {   // 只列模型清單，不叫 Gemini 回答，不吃每天的次數（跟公車 App 一樣）
+    const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1", {headers: {"x-goog-api-key": key}});
+    out.textContent = r.ok ? (typed ? "✅ 金鑰可以用！記得按「存起來」。" : "✅ 目前存的金鑰可以用。")
+      : r.status === 400 ? "❌ 金鑰不對：重新複製一次，前後不要多空白。"
+      : r.status === 403 ? "❌ 這把金鑰沒有開 Gemini 權限，或已經被停用：到 aistudio.google.com/apikey 換一把。"
+      : r.status === 429 ? "⏳ 金鑰是對的，但現在查太頻繁，等一下再試。"
+      : `❓ Gemini 回了 ${r.status}，等一下再試。`;
+  } catch (e) {
+    out.textContent = "📶 連不到 Gemini：看看有沒有網路。";
+  }
+}
+
+
+function useGps() {
+  const out = $("#home-msg");
+  if (!navigator.geolocation) { out.textContent = "這支手機不能抓位置，請直接打地址。"; return; }
+  out.textContent = "抓位置中…";
+  navigator.geolocation.getCurrentPosition(p => {
+    const v = `${p.coords.latitude.toFixed(5)},${p.coords.longitude.toFixed(5)}`;
+    $("#home-addr").value = v; save(K.home, v);
+    out.textContent = "✅ 已經把目前位置（座標）存成家。";
+  }, e => {
+    out.textContent = e.code === 1 ? "❌ 沒有位置權限：到手機設定允許這個 App 使用位置，或直接打地址。" : "❌ 抓不到位置，請到空曠的地方再試，或直接打地址。";
+  }, {enableHighAccuracy: true, timeout: 15000, maximumAge: 60000});
+}
+
+
+/* ===== 新的規劃（一步一張卡片） ===== */
+function newForm() {
+  return {dest: "", dateMode: "", date: "", days: 2, people: 2, styles: [], extra: "", budget: "", origin: getHome()};
+}
+const STEPS = [
+  {t: "① 去哪裡", sum: f => f.dest},
+  {t: "② 什麼時候", sum: f => `${f.dateMode === "date" ? f.date : "還沒決定"}・${f.days} 天・${f.people} 人`},
+  {t: "③ 想怎麼玩", sum: f => [f.styles.join("、"), f.extra].filter(Boolean).join("；") || "都可以"},
+  {t: "④ 預算", sum: f => f.budget},
+];
+
+
+function renderPlan() {
+  const f = S.form, cur = S.step;
+  let h = "";
+  STEPS.forEach((st, i) => {
+    if (i !== cur && i < S.maxStep) {
+      h += `<div class="qdone"><span class="v"><i>✔</i><small>${st.t.slice(2)}</small>${esc(st.sum(f))}</span>` +
+        `<button class="btn ghost sm press" data-act="edit" data-i="${i}">修改</button></div>`;
+    } else if (i === cur) {
+      h += `<div class="card q">` + qBody(i) + `</div>`;
+    } else {
+      h += `<div class="qwait">${st.t}</div>`;
+    }
+  });
+  const ready = cur >= STEPS.length;
+  h += `<div class="startbox"><label class="flabel" for="origin">🏠 出發地（預設是設定裡的家，可以改）</label>` +
+    `<div class="field"><input type="text" id="origin" autocomplete="off" placeholder="例如：桃園市中壢區中正路 100 號" value="${esc(f.origin)}"></div>` +
+    `<button class="btn block press" data-act="start" style="margin-top:12px" ${ready ? "" : "disabled"}>開始規劃</button>` +
+    (ready ? "" : `<div class="cap">四題都答完就可以開始規劃</div>`) + `</div>`;
+  $("#plan-body").innerHTML = h;
+  const first = document.querySelector("#plan-body .card.q input[type=text], #plan-body .card.q textarea");
+  if (first && cur === 0) first.focus();
+}
+
+
+function qBody(i) {
+  const f = S.form;
+  if (i === 0) {
+    return `<h3>① 去哪裡</h3><div class="field"><input type="text" id="q-dest" autocomplete="off" enterkeyhint="next" placeholder="例如：小人國、宜蘭、台南" value="${esc(f.dest)}"></div>` +
+      `<div class="acts"><button class="btn press" data-act="next">下一步</button></div>`;
+  }
+  if (i === 1) {
+    const isDate = f.dateMode === "date";
+    return `<h3>② 什麼時候</h3>` +
+      `<div class="seg"><button data-act="datemode" data-v="none" aria-pressed="${f.dateMode === "none"}">還沒決定</button>` +
+      `<button data-act="datemode" data-v="date" aria-pressed="${isDate}">指定日期</button></div>` +
+      (isDate ? `<label class="flabel" for="q-date">出發日期</label><div class="field"><input type="date" id="q-date" min="${today()}" value="${esc(f.date)}"></div>` : "") +
+      stepper("天數", "days", f.days, 1, 7, "天") + stepper("幾個人", "people", f.people, 1, 20, "人") +
+      `<div class="acts"><button class="btn press" data-act="next">下一步</button></div>`;
+  }
+  if (i === 2) {
+    return `<h3>③ 想怎麼玩<small>可以多選</small></h3><div class="chips">` +
+      STYLES.map(s => `<button class="chip press" data-act="style" data-v="${esc(s)}" aria-pressed="${f.styles.includes(s)}">${esc(s)}</button>`).join("") +
+      `</div><label class="flabel" for="q-extra">還有什麼要補充</label>` +
+      `<div class="field area"><textarea id="q-extra" rows="2" maxlength="300" placeholder="例如：有長輩不能走太多、想吃海鮮">${esc(f.extra)}</textarea></div>` +
+      `<div class="acts"><button class="btn press" data-act="next">下一步</button></div>`;
+  }
+  return `<h3>④ 預算</h3><div class="seg">` +
+    BUDGETS.map(b => `<button data-act="budget" data-v="${esc(b)}" aria-pressed="${f.budget === b}">${esc(b)}</button>`).join("") + `</div>`;
+}
+
+
+function stepper(label, field, v, min, max, unit) {
+  return `<div class="stepper"><span>${label}</span><span class="n">` +
+    `<button class="press" data-act="step" data-f="${field}" data-d="-1" ${v <= min ? "disabled" : ""} aria-label="少一">−</button>` +
+    `<b>${v}</b><button class="press" data-act="step" data-f="${field}" data-d="1" ${v >= max ? "disabled" : ""} aria-label="多一">＋</button>` +
+    `<span class="muted">${unit}</span></span></div>`;
+}
+
+
+function keepTyped() {   // 重畫前把正在打的字收起來
+  const f = S.form; if (!f) return;
+  const g = id => { const el = document.getElementById(id); return el ? el.value : null; };
+  if (g("q-dest") != null) f.dest = g("q-dest").trim();
+  if (g("q-date") != null) f.date = g("q-date");
+  if (g("q-extra") != null) f.extra = g("q-extra").trim();
+  if (g("origin") != null) f.origin = g("origin").trim();
+}
+
+
+function nextStep() {
+  keepTyped();
+  const f = S.form, i = S.step;
+  if (i === 0 && !f.dest) { toast("先寫要去哪裡"); return; }
+  if (i === 1) {
+    if (!f.dateMode) { toast("選「還沒決定」或「指定日期」"); return; }
+    if (f.dateMode === "date" && !f.date) { toast("選一個出發日期"); return; }
+  }
+  S.step = S.editing ? Math.max(S.maxStep, i + 1) : i + 1;   // 修改完回到還沒答的那題
+  S.maxStep = Math.max(S.maxStep, S.step);
+  S.editing = false;
+  renderPlan();
+}
+
+
+/* ===== 呼叫 Gemini ===== */
+const SYSTEM = [
+  "你是台灣的自駕（開車）出遊規劃助手。只回 JSON，不要任何其他文字。全部用繁體中文。",
+  "一定要遵守：",
+  "1. 不知道的不要編。不確定存在的店家、景點不要寫；寫不出具體店名時，name 寫「地區＋類型」（例如「頭城老街 小吃」），why 寫「到現場找」。",
+  "2. 你知道的門票、營業時間可能已經舊了：門票只給價格範圍，不要寫具體營業時間；在 notes 提醒以官網為準。",
+  "3. 評分不要假裝有星等：不要寫幾顆星、幾分、網友評價。",
+  "4. 住宿只給區域和每晚價位範圍，不要寫旅館名稱，不要假裝有即時房價。",
+  "5. name 寫 Google 地圖搜得到的正式名稱（景點全名、店家全名），不要加括號說明。",
+  "6. 每天的站照時間順序排；不是最後一天的話，那天最後一站是住宿（type=住宿，name 寫住宿區域，例如「礁溪溫泉區 住宿」）；最後一天不要住宿；只有 1 天就完全不要住宿。",
+  "7. 開車分鐘是一般路況的估計，寫整數；金額單位新台幣元、整數，給 min～max 範圍，總人數的花費。",
+  "8. why 一句話，25 字以內。",
+  "",
+  "JSON 格式：",
+  "{",
+  '  "title": "行程名稱（12 字以內）",',
+  '  "from_home_min": 從出發地開到第 1 天第 1 站的分鐘,',
+  '  "to_home_min": 最後一天最後一站開回出發地的分鐘,',
+  '  "days": [ { "day": 1, "stops": [ { "name": "名稱", "type": "景點|早餐|午餐|晚餐|住宿", "stay_min": 建議停留分鐘, "why": "一句為什麼去", "drive_min": 從上一站開過來的分鐘（每天第 1 站：第 1 天填從出發地，之後填從前一晚住宿） } ] } ],',
+  '  "lodging": { "area": "建議住的區域", "price_min": 每晚最低, "price_max": 每晚最高, "why": "一句為什麼住這區" } 或 null（只有 1 天時）,',
+  '  "costs": { "tickets": {"min":0,"max":0,"note":"說明"}, "food": {...}, "lodging": {...}, "fuel": {...}, "tolls": {...}, "total": {"min":0,"max":0} },',
+  '  "notes": ["提醒，最多 3 條"]',
+  "}",
+].join("\n");
+
+
+function userPrompt(f) {
+  return [
+    `目的地：${f.dest}`,
+    `出發地（家）：${f.origin}`,
+    `日期：${f.dateMode === "date" ? f.date + " 出發" : "還沒決定"}`,
+    `天數：${f.days} 天`,
+    `人數：${f.people} 人`,
+    `想怎麼玩：${f.styles.join("、") || "都可以"}`,
+    `補充：${f.extra || "沒有"}`,
+    `預算：${f.budget}`,
+    `交通：自己開車（一般小客車）。請規劃 ${f.days} 天的行程。`,
+  ].join("\n");
+}
+
+
+async function gemini(f) {
+  const key = getKey();
+  if (!key) throw Object.assign(new Error("還沒輸入 Gemini 金鑰：先到 ⚙️ 設定輸入。"), {needKey: true});
+  const body = JSON.stringify({
+    systemInstruction: {parts: [{text: SYSTEM}]},
+    contents: [{role: "user", parts: [{text: userPrompt(f)}]}],
+    generationConfig: {temperature: 0.4, responseMimeType: "application/json", maxOutputTokens: 4000},
+  });
+  let last = "", wait = 0;
+  for (const m of AI_MODELS) {
+    try {
+      const r = await fetch(AI_API(m), {method: "POST", headers: {"x-goog-api-key": key, "Content-Type": "application/json"}, body});
+      if (!r.ok) {
+        last = "HTTP " + r.status;
+        // 429 要等幾秒（Retry-After 標頭，或回應裡的 RetryInfo.retryDelay「37s」），沒有就 60 秒 → 再試一次的按鈕倒數
+        if (r.status === 429) {
+          let s = +r.headers.get("Retry-After") || 0;
+          if (!s) try { s = Math.ceil(parseFloat(JSON.stringify(await r.json()).match(/"retryDelay":"([\d.]+)s"/)?.[1]) || 0); } catch (e) { /* 沒寫 */ }
+          wait = Math.max(wait, s || 60);
+        }
+        if ([404, 429, 500, 503].includes(r.status)) continue;
+        if (r.status === 400 || r.status === 403) throw Object.assign(new Error("Gemini 金鑰不對或沒開權限：到 ⚙️ 設定重新輸入。"), {needKey: true});
+        break;
+      }
+      const cand = ((await r.json()).candidates || [])[0] || {};
+      const text = (cand.content?.parts || []).map(p => p.text || "").join("");
+      if (cand.finishReason === "MAX_TOKENS") { last = "太長"; continue; }
+      if (!text.trim()) { last = "回了空白"; continue; }
+      const plan = parsePlan(text);
+      if (plan) return plan;
+      last = "格式不對";
+    } catch (e) {
+      if (e.needKey) throw e;
+      last = e.message;
+    }
+  }
+  throw Object.assign(new Error(
+    wait ? `額度暫時用完（${wait} 秒）`
+    : last === "太長" ? "AI 回的行程太長被截斷了（天數多時比較容易發生），再試一次，或把天數減少。"
+    : last === "格式不對" || last === "回了空白" ? "AI 回的內容讀不懂，再試一次。"
+    : /Failed to fetch|NetworkError|Load failed/i.test(last) ? "連不到 Gemini：看看有沒有網路。"
+    : `AI 現在連不上（${last || "原因不明"}），等一下再試。`), {wait});
+}
+
+
+function parsePlan(text) {   // 把 AI 回的 JSON 整理成畫面要的樣子；看不懂就回 null
+  let j;
+  try { j = JSON.parse(text); } catch (e) {
+    try { j = JSON.parse(text.replace(/^[\s\S]*?\{/, "{").replace(/\}[^}]*$/, "}")); } catch (e2) { return null; }
+  }
+  if (!j || !Array.isArray(j.days) || !j.days.length) return null;
+  const range = c => ({min: num(c?.min), max: Math.max(num(c?.min), num(c?.max)), note: String(c?.note || "")});
+  const costs = {};
+  COST_ROWS.forEach(([k]) => { costs[k] = range(j.costs?.[k]); });
+  costs.total = {min: COST_ROWS.reduce((a, [k]) => a + costs[k].min, 0), max: COST_ROWS.reduce((a, [k]) => a + costs[k].max, 0)};
+  const days = j.days.map(d => ({
+    stops: (Array.isArray(d?.stops) ? d.stops : []).filter(s => s && s.name).map(s => ({
+      name: String(s.name).trim(), type: TYPES[s.type] ? s.type : "景點", stay: num(s.stay_min), why: String(s.why || ""), drive: num(s.drive_min, -1),
+    })),
+  })).filter(d => d.stops.length);
+  if (!days.length) return null;
+  const L = j.lodging && j.lodging.area ? {area: String(j.lodging.area), min: num(j.lodging.price_min), max: num(j.lodging.price_max), why: String(j.lodging.why || "")} : null;
+  return {
+    title: String(j.title || "").trim(), fromHome: num(j.from_home_min, -1), toHome: num(j.to_home_min, -1),
+    days, lodging: L, costs, notes: (Array.isArray(j.notes) ? j.notes : []).map(String).slice(0, 5),
+  };
+}
+
+
+async function startPlan() {
+  keepTyped();
+  const f = S.form;
+  if (!f.origin) { toast("寫一下出發地"); return; }
+  if (S.busy) return;
+  S.plan = null; S.savedId = null; S.day = 0; S.err = null;
+  if (S.view !== "result") go("result"); else renderResult();
+  if (!takeUsage()) {
+    S.err = {msg: `今天已經規劃 ${AI_PER_DAY} 次了（一天最多 ${AI_PER_DAY} 次，免得把免費額度用光），明天再來。`, noRetry: true};
+    renderResult(); return;
+  }
+  S.busy = true; renderResult();
+  try {
+    S.plan = await gemini(f);
+  } catch (e) {
+    S.err = {msg: e.message, needKey: !!e.needKey, wait: e.wait || 0};
+  }
+  S.busy = false;
+  if (S.view === "result") renderResult();
+}
+
+
+/* ===== 結果頁 ===== */
+const mapSearch = q => "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(q);
+function mapDir(origin, dest, points) {
+  let u = "https://www.google.com/maps/dir/?api=1&origin=" + encodeURIComponent(origin) + "&destination=" + encodeURIComponent(dest);
+  if (points.length) u += "&waypoints=" + points.map(encodeURIComponent).join("|");
+  return u + "&travelmode=driving";
+}
+const mins = n => n >= 60 ? `${Math.floor(n / 60)} 小時${n % 60 ? ` ${n % 60} 分` : ""}` : `${n} 分鐘`;
+const drive = n => n >= 0 ? `<div class="drive">🚗 約 ${mins(n)}</div>` : "";
+const rangeTxt = c => c.max <= 0 ? "0 元" : c.min === c.max ? `${money(c.min)} 元` : `${money(c.min)}～${money(c.max)} 元`;
+
+
+function dayNav(i) {   // 這天全部導航：起點＝家或前一晚住宿，終點＝這天最後一站（最後一天回家）
+  const P = S.plan, f = S.form, stops = P.days[i].stops.map(s => s.name);
+  const prev = i > 0 ? P.days[i - 1].stops : null;
+  const origin = i === 0 ? f.origin : prev[prev.length - 1].name;
+  const lastDay = i === P.days.length - 1;
+  const dest = lastDay ? f.origin : stops[stops.length - 1];
+  const points = lastDay ? stops : stops.slice(0, -1);
+  return mapDir(origin, dest, points);
+}
+
+
+function hotelLinks(area) {
+  const f = S.form, q = encodeURIComponent(area), nights = Math.max(1, f.days - 1);
+  const dated = f.dateMode === "date" && f.date;
+  const cin = dated ? f.date : "", cout = dated ? addDays(f.date, nights) : "";
+  return {
+    booking: `https://www.booking.com/searchresults.zh-tw.html?ss=${q}&group_adults=${f.people}&no_rooms=1` + (dated ? `&checkin=${cin}&checkout=${cout}` : ""),
+    agoda: `https://www.agoda.com/zh-tw/search?textToSearch=${q}&adults=${f.people}&rooms=1` + (dated ? `&checkIn=${cin}&los=${nights}` : ""),
+    google: `https://www.google.com/travel/hotels?q=${encodeURIComponent(area + " 住宿")}`,
+  };
+}
+
+
+function renderResult() {
+  const box = $("#res-body"), P = S.plan, f = S.form;
+  clearInterval(S.waitTimer);
+  if (S.busy) {
+    $("#res-title").textContent = "規劃中";
+    box.innerHTML = `<div class="waiting"><span class="spin"></span><b>規劃中…</b><p class="muted small">AI 正在排 ${esc(f.dest)} ${f.days} 天的行程，大約要十幾秒。</p></div>`;
+    return;
+  }
+  if (S.err) {
+    $("#res-title").textContent = "沒有規劃成功";
+    box.innerHTML = `<div class="empty"><div class="big">😵</div><b>沒有規劃成功</b><p>${esc(S.err.msg)}</p><div class="btns">` +
+      (S.err.needKey ? `<button class="btn press" data-act="go-settings">到 ⚙️ 設定</button>`
+        : S.err.noRetry ? "" : `<button class="btn press" data-act="retry" id="retry-btn">再試一次</button>`) +
+      `<button class="btn ghost press" data-act="replan">回去修改</button></div></div>`;
+    if (S.err.wait > 0) countdown(S.err.wait);
+    return;
+  }
+  if (!P) { box.innerHTML = ""; return; }
+
+
+  $("#res-title").textContent = P.title || f.dest;
+  const n = P.days.length, d = Math.min(S.day, n - 1), stops = P.days[d].stops;
+  let main = "";
+  if (n > 1) main += `<div class="seg daytabs">` + P.days.map((_, i) => `<button data-act="day" data-i="${i}" aria-pressed="${i === d}">第 ${i + 1} 天</button>`).join("") + `</div>`;
+  main += `<button class="btn block navall press" data-act="url" data-u="${esc(dayNav(d))}">🧭 這天全部導航</button>`;
+  main += `<div class="endpt">${d === 0 ? "🏠 從家出發" : "🛏️ 從前一晚住宿出發"}</div>`;
+  stops.forEach((s, i) => {
+    const dr = i === 0 && d === 0 && P.fromHome >= 0 ? P.fromHome : s.drive;
+    main += drive(dr);
+    main += `<div class="card stopc${s.type === "住宿" ? " lodge" : ""}"><span class="no">${i + 1}</span>` +
+      `<div class="nm"><span class="ic">${TYPES[s.type]}</span>${esc(s.name)}</div>` +
+      `<div class="meta">${esc(s.type)}${s.type !== "住宿" && s.stay > 0 ? `・建議停留約 ${mins(s.stay)}` : ""}</div>` +
+      `<div class="why">${esc(s.why)}</div>` +
+      `<div class="acts"><button class="btn ghost sm press" data-act="url" data-u="${esc(mapSearch(s.name))}">🗺️ 地圖</button></div></div>`;
+  });
+  if (d === n - 1) main += drive(P.toHome) + `<div class="endpt">🏠 回到家</div>`;
+
+
+  let side = "";
+  if (P.lodging) {
+    const L = hotelLinks(P.lodging.area);
+    side += `<div class="label"><span>🛏️ 住宿建議</span></div><div class="card"><h3>${esc(P.lodging.area)}</h3>` +
+      (P.lodging.max > 0 ? `<p>每晚約 <b class="num">${esc(rangeTxt(P.lodging))}</b>（估計，不是即時房價）</p>` : "") +
+      (P.lodging.why ? `<p class="muted small">${esc(P.lodging.why)}</p>` : "") +
+      `<div class="acts"><button class="btn ghost sm press" data-act="url" data-u="${esc(L.booking)}">Booking</button>` +
+      `<button class="btn ghost sm press" data-act="url" data-u="${esc(L.agoda)}">Agoda</button>` +
+      `<button class="btn ghost sm press" data-act="url" data-u="${esc(L.google)}">Google 飯店</button></div></div>`;
+  }
+  side += `<div class="label"><span>💰 花費估算（${f.people} 人、${n} 天）</span></div><div class="card"><table class="costs">` +
+    COST_ROWS.map(([k, t]) => `<tr><td>${t}${P.costs[k].note ? `<small>${esc(P.costs[k].note)}</small>` : ""}</td><td>${esc(rangeTxt(P.costs[k]))}</td></tr>`).join("") +
+    `<tr class="total"><td>合計</td><td>${esc(rangeTxt(P.costs.total))}</td></tr></table>` +
+    `<div class="grayline">門票、營業時間、價格請到官網確認</div></div>`;
+  if (P.notes.length) side += `<div class="label"><span>📝 提醒</span></div><div class="card"><ul class="notes">${P.notes.map(t => `<li>${esc(t)}</li>`).join("")}</ul></div>`;
+  side += `<div class="resacts"><button class="btn press" data-act="savetrip" ${S.savedId ? "disabled" : ""}>${S.savedId ? "✔ 已存" : "💾 存起來"}</button>` +
+    `<button class="btn ghost press" data-act="replan">🔄 重新規劃</button></div>`;
+
+
+  box.innerHTML = `<div class="res"><div class="main">${main}</div><div class="side">${side}</div></div>`;
+}
+
+
+function countdown(sec) {   // 429：再試一次的按鈕倒數
+  let left = sec;
+  const tick = () => {
+    const b = $("#retry-btn"); if (!b) { clearInterval(S.waitTimer); return; }
+    if (left <= 0) { b.disabled = false; b.textContent = "再試一次"; clearInterval(S.waitTimer); return; }
+    b.disabled = true; b.textContent = `再試一次（${left} 秒）`; left--;
+  };
+  tick(); S.waitTimer = setInterval(tick, 1000);
+}
+
+
+function saveTrip() {
+  if (!S.plan || S.savedId) return;
+  const trips = getTrips();
+  if (trips.length >= MAX_TRIPS) { toast(`最多存 ${MAX_TRIPS} 份，先到首頁刪掉一份`); return; }
+  const id = "t" + Date.now().toString(36);
+  trips.unshift({id, savedAt: Date.now(), form: S.form, plan: S.plan});
+  try { save(K.trips, trips); } catch (e) { toast("手機空間不夠，存不起來"); return; }
+  S.savedId = id; renderResult(); toast("💾 存起來了");
+}
+
+
+/* ===== 按鈕 ===== */
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-act]"); if (!b || b.disabled) return;
+  const a = b.dataset.act, f = S.form;
+  switch (a) {
+    case "back": back(); break;
+    case "go-settings": go("settings"); break;
+    case "new": S.form = newForm(); S.step = 0; S.maxStep = 0; S.editing = false; go("plan"); break;
+    case "open": {
+      const t = getTrips().find(x => x.id === b.dataset.id); if (!t) return;
+      S.form = Object.assign(newForm(), t.form); S.plan = t.plan; S.savedId = t.id; S.day = 0; S.err = null; S.busy = false;
+      go("result"); break;
+    }
+    case "del": {
+      const t = getTrips().find(x => x.id === b.dataset.id); if (!t) return;
+      if (!confirm(`刪掉「${t.plan?.title || t.form?.dest || "行程"}」？`)) return;
+      save(K.trips, getTrips().filter(x => x.id !== t.id)); renderHome(); toast("刪掉了"); break;
+    }
+    case "savekey": {
+      const v = $("#gem-key").value.trim();
+      if (!v) { $("#key-msg").textContent = "先把金鑰貼進上面的格子。"; return; }
+      save(K.key, v); renderSettings(); $("#key-msg").textContent = "✅ 存起來了。"; break;
+    }
+    case "testkey": testKey(); break;
+    case "savehome": save(K.home, $("#home-addr").value.trim()); $("#home-msg").textContent = "✅ 存起來了。"; break;
+    case "gps": useGps(); break;
+    case "next": nextStep(); break;
+    case "edit": keepTyped(); S.step = +b.dataset.i; S.editing = true; renderPlan(); break;
+    case "datemode": keepTyped(); f.dateMode = b.dataset.v; if (f.dateMode === "date" && !f.date) f.date = addDays(today(), 7); renderPlan(); break;
+    case "step": {
+      keepTyped();
+      const k = b.dataset.f, lim = k === "days" ? [1, 7] : [1, 20];
+      f[k] = Math.min(lim[1], Math.max(lim[0], f[k] + +b.dataset.d)); renderPlan(); break;
+    }
+    case "style": {
+      keepTyped();
+      const v = b.dataset.v; f.styles = f.styles.includes(v) ? f.styles.filter(x => x !== v) : STYLES.filter(s => s === v || f.styles.includes(s));
+      renderPlan(); break;
+    }
+    case "budget": keepTyped(); f.budget = b.dataset.v; S.step = S.maxStep = STEPS.length; S.editing = false; renderPlan(); break;
+    case "start": startPlan(); break;
+    case "retry": startPlan(); break;
+    case "replan": {
+      keepTyped(); S.plan = null; S.err = null; S.savedId = null; S.step = S.maxStep = STEPS.length; S.editing = false;
+      if (history.state?.view === "result") history.replaceState({view: "plan"}, ""); show("plan"); break;
+    }
+    case "day": S.day = +b.dataset.i; renderResult(); $("#res-scroll").scrollTop = 0; break;
+    case "url": openUrl(b.dataset.u); break;
+    case "savetrip": saveTrip(); break;
+  }
+});
+document.addEventListener("keydown", e => {   // 去哪裡那格按 Enter = 下一步
+  if (e.key === "Enter" && e.target.id === "q-dest") { e.preventDefault(); nextStep(); }
+});
+
+
+history.replaceState({view: "home"}, "");
+show("home");
+$("#ver").textContent = `開車版・${VERSION}` + (location.pathname.includes("/beta/") ? "・測試版" : "");
+
+
+/* ===== 工廠加的 ===== */
+// 裝在 App 外殼裡時，window.open 改叫外殼用手機的 App 開（Google 地圖、瀏覽器）；一般瀏覽器照舊
+if (window.TripBridge) window.open = url => { window.TripBridge.open(String(url)); return null; };
+// 鍵盤收起、畫面大小改變時，把被瀏覽器捲走的外框拉回原位（公車手機版 1.22 同一個問題）
+function fixShift() {
+  if (window.scrollY) window.scrollTo(0, 0);
+  for (const el of [document.documentElement, document.body, ...document.querySelectorAll(".app, .screen, .view")])
+    if (el.scrollTop || el.scrollLeft) { el.scrollTop = 0; el.scrollLeft = 0; }
+}
+window.visualViewport?.addEventListener("resize", () => setTimeout(fixShift, 50));
+document.addEventListener("focusout", () => setTimeout(fixShift, 300));
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
