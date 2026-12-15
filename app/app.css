@@ -164,10 +164,10 @@
 
 @media (min-width: 720px) {
   .view .scroll { padding-left: 24px; padding-right: 24px; }
-  /* Fold8 打開：左邊面板、右邊地圖 */
+  /* Fold8 打開：左邊地圖、右邊面板（0.5 使用者：左右對換） */
   .rbody { flex-direction: row; }
-  .panel { order: 0; flex: none; width: min(44%, 460px); margin-top: 0; border-radius: 0; box-shadow: none; border-right: 1px solid var(--line); }
-  .mapbox { order: 1; flex: 1; height: auto; transition: none; }
+  .panel { order: 1; flex: none; width: min(44%, 460px); margin-top: 0; border-radius: 0; box-shadow: none; border-left: 1px solid var(--line); }
+  .mapbox { order: 0; flex: 1; height: auto; transition: none; }
   .grab { display: none; }
   .mapbox .leaflet-bottom { bottom: 0; }
   .panel .scroll { padding-top: 12px; padding-left: 16px; padding-right: 16px; }

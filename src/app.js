@@ -6,7 +6,7 @@
 // 畫面上的地圖用 Leaflet（工廠放在 vendor/leaflet/）＋OpenStreetMap 圖磚，座標背後用 Nominatim 校正，都不用金鑰。
 // 導航、搜尋一律開 Google 地圖網址（不用 Google Maps API）；連結一律 window.open(網址, "_blank")。
 "use strict";
-const VERSION = "0.4";   // 改版一定要加，sw.js 的 CACHE 一起改（同版本號手機不會更新）
+const VERSION = "0.5";   // 改版一定要加，sw.js 的 CACHE 一起改（同版本號手機不會更新）
 
 
 
