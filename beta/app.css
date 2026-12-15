@@ -1,0 +1,106 @@
+/* 🧳 出遊規劃 自己的樣式（共用外殼在 ui.css，從公車 App 整份複製）。
+   這個 App 沒有分頁列：每一頁是一個 .view，佔滿整個畫面。
+   Fold8 摺起來（窄）一欄；打開（≥720 寬）內容置中，結果頁左邊行程、右邊住宿和花費。 */
+
+
+.view { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.topgap { width: 56px; flex: none; }   /* 讓置中的標題左右平衡（左邊有「返回」） */
+.top .iconbtn { font-size: 18px; }
+
+
+.wrap { max-width: 640px; margin: 0 auto; }
+.wrap.wide { max-width: 1040px; }
+
+
+.card + .card { margin-top: 10px; }
+.card h3 { margin: 0 0 6px; font-size: 16px; font-weight: 900; }
+.card p { margin: 0 0 10px; }
+.card .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.card .acts .btn { flex: 1; min-width: 120px; }
+.btn.sm { height: 36px; padding: 0 12px; font-size: 14px; border-radius: 11px; }
+.field + .field, .field + .acts { margin-top: 8px; }
+.field.area { height: auto; padding: 8px 12px; }
+.field textarea { flex: 1; min-width: 0; border: 0; background: none; outline: none; font-size: 16px; resize: vertical; min-height: 64px; }
+.field input[type="date"] { color-scheme: dark; }
+.flabel { display: block; font-size: 13px; color: var(--muted); font-weight: 700; margin: 12px 2px 6px; }
+.flabel:first-child { margin-top: 0; }
+.msg { font-size: 13px; color: var(--muted); margin-top: 8px; min-height: 1em; }
+
+
+/* 首頁：存過的行程 */
+.newbtn { height: 54px; font-size: 17px; }
+.tripitem { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; }
+.tripitem .open { text-align: left; min-width: 0; }
+.tripitem .open b { display: block; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tripitem .open span { display: block; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.delbtn { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; color: var(--hot); border: 1px solid var(--line); background: var(--surface2); font-size: 16px; }
+
+
+/* 新的規劃：一步一張卡片，答完收成一行 */
+.qdone { display: flex; align-items: center; gap: 10px; background: var(--surface); border-radius: 14px; padding: 10px 14px; }
+.qdone + .qdone, .qdone + .card, .card + .qdone { margin-top: 10px; }
+.qdone .v { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qdone .v i { font-style: normal; color: var(--ok); font-weight: 900; margin-right: 4px; }
+.qdone .v small { color: var(--muted); margin-right: 6px; }
+.qwait { background: var(--surface); border-radius: 14px; padding: 10px 14px; color: var(--muted); opacity: .55; margin-top: 10px; }
+.card.q { border: 2px solid var(--accent); }
+.card.q h3 small { color: var(--muted); font-weight: 500; font-size: 12px; margin-left: 6px; }
+.stepper { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; }
+.stepper .n { display: flex; align-items: center; gap: 12px; }
+.stepper .n b { font-family: var(--font-num); font-size: 26px; min-width: 32px; text-align: center; }
+.stepper .n button { width: 40px; height: 40px; border-radius: 50%; background: var(--surface2); border: 1px solid var(--line); font-size: 22px; font-weight: 700; color: var(--accent); }
+.stepper .n button:disabled { opacity: .35; }
+.startbox { margin-top: 18px; }
+.startbox .btn { height: 54px; font-size: 17px; }
+
+
+/* 規劃中、失敗 */
+.waiting { text-align: center; padding: 60px 12px; }
+.waiting .spin { width: 34px; height: 34px; border-width: 3px; margin: 0 0 14px; }
+.waiting b { display: block; font-size: 18px; }
+
+
+/* 結果頁 */
+.daytabs { margin-bottom: 12px; }
+.daytabs.scrollx button { flex: none; min-width: 76px; }
+.navall { margin-bottom: 12px; }
+.drive { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; padding: 8px 0 8px 22px; position: relative; }
+.drive::before { content: ""; position: absolute; left: 12px; top: 0; bottom: 0; width: 3px; border-radius: 2px; background: var(--accent-soft); }
+.endpt { display: flex; align-items: center; gap: 8px; font-weight: 700; padding: 6px 2px; }
+.stopc { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; align-items: start; }
+.stopc .no { width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center;
+  font-family: var(--font-num); font-weight: 700; font-size: 17px; grid-row: span 3; }
+.stopc .nm { font-size: 16px; font-weight: 900; line-height: 1.3; }
+.stopc .nm .ic { margin-right: 4px; }
+.stopc .meta { font-size: 12px; color: var(--muted); }
+.stopc .why { font-size: 14px; }
+.stopc .acts { grid-column: 2; margin-top: 6px; }
+.stopc .acts .btn { flex: none; min-width: 0; }
+.stopc.lodge { border: 1px dashed var(--line); }
+
+
+.costs { width: 100%; border-collapse: collapse; font-size: 14px; }
+.costs td { padding: 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.costs td:last-child { text-align: right; white-space: nowrap; font-family: var(--font-num); font-size: 17px; padding-left: 10px; }
+.costs td small { display: block; color: var(--muted); font-size: 12px; }
+.costs tr.total td { border-bottom: 0; font-weight: 900; padding-top: 10px; }
+.costs tr.total td:last-child { color: var(--accent); font-size: 20px; }
+.grayline { font-size: 12px; color: var(--muted); margin-top: 10px; }
+.notes { margin: 0; padding-left: 18px; font-size: 13px; color: var(--muted); }
+.notes li + li { margin-top: 4px; }
+.resacts { display: flex; gap: 10px; margin-top: 16px; }
+.resacts .btn { flex: 1; }
+
+
+.res { display: block; }
+.res .side > .card:first-child, .res .side > .label:first-child { margin-top: 0; }
+@media (min-width: 720px) {
+  .view .scroll { padding-left: 24px; padding-right: 24px; }
+  .res { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+  .res .side { position: sticky; top: 0; }
+  .res .side .label:first-child { margin-top: 0; }
+}
+
+
+/* 工廠加的：鍵盤彈出時瀏覽器會把外框往上捲，收起後不回來 → 外框不准捲（公車手機版 1.22） */
+html, body, .app, .screen, .view { overflow: clip; }
