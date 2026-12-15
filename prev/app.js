@@ -4,7 +4,7 @@
 // AI 用使用者自己的 Gemini 免費金鑰，做法照公車 App 的 ai.js（AI_MODELS 輪流試、429 讀要等幾秒）。
 // 地圖不用任何 API，一律開 Google 地圖網址；連結一律 window.open(網址, "_blank")。
 "use strict";
-const VERSION = "0.2";   // 改版一定要加，sw.js 的 CACHE 一起改（同版本號手機不會更新）
+const VERSION = "0.3";   // 改版一定要加，sw.js 的 CACHE 一起改（同版本號手機不會更新）
 
 
 /* ===== 設定值 ===== */
@@ -16,7 +16,9 @@ const K = {                         // localStorage 的 key（只存在手機）
 };
 const MAX_TRIPS = 20;
 const AI_PER_DAY = 30;
-const AI_MODELS = ["gemini-flash-latest", "gemini-3.5-flash", "gemini-flash-lite-latest", "gemini-3.5-flash-lite"];   // 0.2：先用 flash（店家知道得比 lite 多），忙線或下架就換下一個
+const AI_MODELS = ["gemini-3.5-flash", "gemini-flash-lite-latest", "gemini-3.5-flash-lite"];   // 前面的忙線或下架就換下一個
+// 0.3：0.2 的 gemini-flash-latest 一次要 108～179 秒（使用者說很慢）；gemini-3.5-flash 思考調到 minimal 約 6 秒、店名一樣有
+const AI_THINK = {"gemini-3.5-flash": {thinkingLevel: "minimal"}};
 const AI_API = m => `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`;
 
 
@@ -290,13 +292,15 @@ function userPrompt(f) {
 async function gemini(f) {
   const key = getKey();
   if (!key) throw Object.assign(new Error("還沒輸入 Gemini 金鑰：先到 ⚙️ 設定輸入。"), {needKey: true});
-  const body = JSON.stringify({
+  const bodyFor = m => JSON.stringify({
     systemInstruction: {parts: [{text: SYSTEM}]},
     contents: [{role: "user", parts: [{text: userPrompt(f)}]}],
-    generationConfig: {temperature: 0.4, responseMimeType: "application/json", maxOutputTokens: 4000},
+    generationConfig: Object.assign({temperature: 0.4, responseMimeType: "application/json", maxOutputTokens: 4000},
+      AI_THINK[m] ? {thinkingConfig: AI_THINK[m]} : {}),
   });
   let last = "", wait = 0;
   for (const m of AI_MODELS) {
+    const body = bodyFor(m);
     try {
       const r = await fetch(AI_API(m), {method: "POST", headers: {"x-goog-api-key": key, "Content-Type": "application/json"}, body});
       if (!r.ok) {
@@ -419,7 +423,7 @@ function renderResult() {
   clearInterval(S.waitTimer);
   if (S.busy) {
     $("#res-title").textContent = "規劃中";
-    box.innerHTML = `<div class="waiting"><span class="spin"></span><b>規劃中…</b><p class="muted small">AI 正在排 ${esc(f.dest)} ${f.days} 天的行程，大約要十幾秒。</p></div>`;
+    box.innerHTML = `<div class="waiting"><span class="spin"></span><b>規劃中…</b><p class="muted small">AI 正在排 ${esc(f.dest)} ${f.days} 天的行程，大約要 10 秒。</p></div>`;
     return;
   }
   if (S.err) {

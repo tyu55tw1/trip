@@ -1,7 +1,7 @@
 // 出遊規劃的離線快取：每次打開先抓網路上的新版（改完不用重裝），抓不到就用手機裡存的那一份。
 // 只快取程式本身（同一個網址底下的檔案），金鑰、家的地址、行程存在 localStorage，Gemini 不經過這裡。
-const CACHE = "tripapp-v0.3";
-const SHELL = ["./", "index.html", "ui.css", "app.css", "app.js", "manifest.json", "icons/icon-192.png"];
+const CACHE = "tripapp-v0.4";
+const SHELL = ["./", "index.html", "ui.css", "app.css", "app.js", "manifest.json", "icons/icon-192.png", "vendor/leaflet/leaflet.js", "vendor/leaflet/leaflet.css"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
